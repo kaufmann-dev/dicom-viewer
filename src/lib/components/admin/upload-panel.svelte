@@ -5,6 +5,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import type { MissingThumbnail } from '#lib/catalog.js';
+	import { formatBytes } from '#lib/format.js';
 
 	let { projectId }: { projectId: string } = $props();
 
@@ -12,6 +13,9 @@
 	type Tally = { added: number; duplicate: number; skipped: number; failed: number };
 
 	const CONCURRENCY = 4;
+	/** Large files go up in chunks, each short enough for server and proxy request timeouts. */
+	const CHUNK_SIZE = 8 * 1024 * 1024;
+	const ATTEMPTS = 3;
 
 	let folderInput: HTMLInputElement;
 	let filesInput: HTMLInputElement;
@@ -19,6 +23,8 @@
 	let running = $state(false);
 	let total = $state(0);
 	let done = $state(0);
+	let sentBytes = $state(0);
+	let totalBytes = $state(0);
 	let tally: Tally = $state({ added: 0, duplicate: 0, skipped: 0, failed: 0 });
 	let finished = $state(false);
 	let failure = $state('');
@@ -51,6 +57,8 @@
 		failure = '';
 		total = queue.length;
 		done = 0;
+		sentBytes = 0;
+		totalBytes = queue.reduce((sum, { file }) => sum + file.size, 0);
 		tally = { added: 0, duplicate: 0, skipped: 0, failed: 0 };
 		previews = null;
 
@@ -58,22 +66,18 @@
 		async function worker() {
 			while (next < queue.length) {
 				const { file, name } = queue[next++];
+				let sent = 0;
 				try {
-					const response = await fetch(
-						`/api/admin/projects/${projectId}/files?name=${encodeURIComponent(name)}`,
-						{
-							method: 'PUT',
-							// Extensionless DICOM files have no MIME type; the body must stay raw bytes.
-							headers: { 'content-type': 'application/octet-stream' },
-							body: file
-						}
-					);
-					if (!response.ok) throw new Error(`${response.status}`);
-					const result: { status: keyof Tally } = await response.json();
+					const result = await uploadFile(file, name, (bytes) => {
+						sent += bytes;
+						sentBytes += bytes;
+					});
 					tally[result.status]++;
 				} catch {
 					tally.failed++;
 				}
+				// A failed file's unsent bytes count as handled, so the bar still ends full.
+				sentBytes += file.size - sent;
 				done++;
 			}
 		}
@@ -96,6 +100,48 @@
 		finished = true;
 	}
 
+	/** Sends a file in order, chunk by chunk; the last chunk answers with the ingest result. */
+	async function uploadFile(
+		file: File,
+		name: string,
+		onSent: (bytes: number) => void
+	): Promise<{ status: keyof Tally }> {
+		const upload = crypto.randomUUID();
+		for (let offset = 0; ; offset += CHUNK_SIZE) {
+			const chunk = file.slice(offset, offset + CHUNK_SIZE);
+			const params = new URLSearchParams({
+				name,
+				upload,
+				offset: String(offset),
+				size: String(file.size)
+			});
+			const result: { status: keyof Tally | 'partial' } = await sendChunk(
+				`/api/admin/projects/${projectId}/files?${params}`,
+				chunk
+			);
+			onSent(chunk.size);
+			if (result.status !== 'partial') return { status: result.status };
+		}
+	}
+
+	async function sendChunk(url: string, chunk: Blob) {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				const response = await fetch(url, {
+					method: 'PUT',
+					// Extensionless DICOM files have no MIME type; the body must stay raw bytes.
+					headers: { 'content-type': 'application/octet-stream' },
+					body: chunk
+				});
+				if (!response.ok) throw new Error(`${response.status}`);
+				return await response.json();
+			} catch (error) {
+				if (attempt === ATTEMPTS) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+			}
+		}
+	}
+
 	/** Renders thumbnails here once and stores them, so viewers load them instead of rendering. */
 	async function createPreviews(missing: MissingThumbnail[]) {
 		if (missing.length === 0) return;
@@ -106,9 +152,9 @@
 			await import('#lib/viewer/thumbnails.js');
 		// loadThumbnail renders a few at a time.
 		await Promise.all(
-			missing.map(async ({ instanceId, kind }) => {
+			missing.map(async ({ instanceId, frames, kind }) => {
 				try {
-					await storeThumbnail(instanceId, await loadThumbnail(instanceId, kind));
+					await storeThumbnail(instanceId, await loadThumbnail(instanceId, kind, frames));
 				} catch {
 					current.failed++;
 				}
@@ -191,13 +237,18 @@
 					{#if !running}Upload finished{:else if previews}Creating previews…{:else}Uploading…{/if}
 				</span>
 				<span class="tabular-nums">
-					{#if running && previews}{previews.done} / {previews.total}{:else}{done} / {total}{/if}
+					{#if running && previews}
+						{previews.done} / {previews.total}
+					{:else}
+						{formatBytes(sentBytes)} / {formatBytes(totalBytes)} · {done} / {total}
+						{total === 1 ? 'file' : 'files'}
+					{/if}
 				</span>
 			</div>
 			{#if running && previews}
 				<Progress class="mt-2" value={previews.done} max={previews.total} />
 			{:else}
-				<Progress class="mt-2" value={done} max={total} />
+				<Progress class="mt-2" value={sentBytes} max={Math.max(totalBytes, 1)} />
 			{/if}
 			<p class="mt-2 text-xs text-muted-foreground">
 				{tally.added} added · {tally.duplicate} already present · {tally.skipped} skipped{#if tally.failed}

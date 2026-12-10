@@ -29,6 +29,7 @@ pnpm db:generate --name <name>    # After editing src/lib/server/db/schema.ts
 - Downloads (`/api/files/download`) go through `downloadRows`/`canDownload` in `access.ts`. Admins can always download. Viewers can download only when their passcode has `allowDownload`. Archive naming lives in `src/lib/server/download.ts`.
 - `hooks.server.ts` guards `/admin`, `/api/admin`, `/view` and `/api/files`. New routes under other prefixes need their own checks.
 - Uploads must send `Content-Type: application/octet-stream`. SvelteKit drops bodies that have no content type.
+- The upload panel sends every file in order in 8 MB chunks (`PUT …/files?name&upload&offset&size`). Each chunk stays well inside Node's 5-minute request timeout and proxy read timeouts, and gets 3 attempts. A file that fits in one chunk is ingested from memory. Larger files are assembled in `projects/<id>/.uploads/<upload>.part` (`writeUploadChunk` in `storage.ts`), ingested when the last chunk arrives, and then removed. `finalizeProject` removes parts abandoned for over an hour.
 
 ## Cornerstone3D (v5)
 
@@ -36,6 +37,7 @@ pnpm db:generate --name <name>    # After editing src/lib/server/db/schema.ts
 - `pnpm-workspace.yaml` patches vtk.js (`patches/`) to handle rays parallel to the volume faces without dividing by zero. Without it, Chrome on ANGLE/NVIDIA OpenGL renders the 3D view and all MPR views black. Upstream fix: Kitware/vtk-js#3701, released in vtk.js 38.0.3. Drop the patch once Cornerstone depends on vtk.js 38.0.3 or later.
 - vtk.js pulls in `xmlbuilder2`, which needs `events`. `pnpm-workspace.yaml` provides it through `packageExtensions`.
 - Register instances with `prefetchPart10Instance` before building volumes. The wadouri loader reads naturalized metadata; `dataSetCacheManager` does not feed it.
+- Multi-frame files (e.g. Enhanced CT from CBCT scanners) get one image ID per frame, `…/api/files/<id>?frame=N` (1-based), from `imageIdsFor` in `cornerstone.ts`. Cornerstone maps frame IDs to the instance registered under the base image ID, and takes each frame's position from the functional groups. Prefetch the instance once first, because otherwise every frame load downloads the whole file. On the server, `parseDicom` reads the per-frame positions, and a series consisting of one multi-frame instance with `geometry.regularFrames` becomes a volume. Thumbnails show the middle frame.
 - Stack viewports do not apply the stored VOI automatically. Use `defaultVoiRange`.
 - The 3D viewport is attached only after the volume has finished loading, so it is not re-rendered for every slice.
 - 3D rendering cost scales with ray sample distance × canvas pixels. `adaptiveVolumeQuality` renders with 3× coarser sampling while the pointer is down, the wheel moves or its `interact()` is called (threshold slider), then renders once at full quality. The mapper caches its sample-distance-corrected opacity table by opacity function MTime only, so `adaptiveVolumeQuality` calls `modified()` on the opacity function whenever it changes the sample distance; otherwise coarse and fine renders show different opacity. Volume textures are 16-bit (`preferSizeOverAccuracy`).

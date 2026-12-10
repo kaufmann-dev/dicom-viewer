@@ -5,6 +5,8 @@ export type InstanceGeometry = {
 	columns?: number;
 	frames: number;
 	instanceNumber?: number;
+	/** A multi-frame instance whose frames are regularly spaced slices of one orientation. */
+	regularFrames?: boolean;
 };
 
 export type SeriesLayout = {
@@ -28,6 +30,21 @@ function sliceNormal(orientation: number[]): [number, number, number] {
 
 function dot(a: number[], b: number[]): number {
 	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/** True when sorted positions along the slice normal have one regular, nonzero gap. */
+export function regularSpacing(keys: number[]): boolean {
+	const positions = [...keys].sort((a, b) => a - b);
+	const gaps = positions.slice(1).map((p, index) => p - positions[index]);
+	const median = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+	return median > EPSILON && gaps.every((g) => Math.abs(g - median) <= median * SPACING_TOLERANCE);
+}
+
+/** True when the frame positions of a multi-frame instance form a regular volume. */
+export function framesAreRegular(positions: number[][], orientation: number[]): boolean {
+	if (positions.length < 3 || orientation.length !== 6) return false;
+	const normal = sliceNormal(orientation);
+	return regularSpacing(positions.map((p) => dot(p, normal)));
 }
 
 /**
@@ -57,6 +74,11 @@ export function layoutSeries(
 	const normal = sliceNormal(orientation);
 	for (const i of instances) sortKeys.set(i.id, dot(i.geometry!.position!, normal));
 
+	// One multi-frame file (e.g. Enhanced CT) holding the whole volume.
+	if (instances.length === 1 && first!.frames > 1) {
+		return { volume: Boolean(first!.regularFrames), sortKeys };
+	}
+
 	const uniformFrames = instances.every(
 		(i) =>
 			i.geometry!.frames <= 1 &&
@@ -64,12 +86,5 @@ export function layoutSeries(
 			i.geometry!.columns === first!.columns
 	);
 	if (instances.length < 3 || !uniformFrames) return { volume: false, sortKeys };
-
-	const positions = [...sortKeys.values()].sort((a, b) => a - b);
-	const gaps = positions.slice(1).map((p, index) => p - positions[index]);
-	const median = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
-	const regular =
-		median > EPSILON && gaps.every((g) => Math.abs(g - median) <= median * SPACING_TOLERANCE);
-
-	return { volume: regular, sortKeys };
+	return { volume: regularSpacing([...sortKeys.values()]), sortKeys };
 }

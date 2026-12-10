@@ -27,20 +27,23 @@
 		addViewingTools,
 		applyToolBindings,
 		CT_WINDOW_PRESETS,
-		imageIdFor,
+		imageIdsFor,
 		initCornerstone,
 		prefetchInstances,
 		clearInstanceMetadata,
 		voiRange,
 		type PrimaryTool,
+		type ViewerInstance,
 		type WindowPreset
 	} from './cornerstone';
+	import { formatBytes } from '#lib/format.js';
 	import { adaptiveVolumeQuality } from './adaptive-volume-quality';
 	import { MOUSE_HINTS_3D } from './mouse-hints';
 	import { presetThreshold, shiftPreset, THRESHOLD_SHIFT } from './volume-threshold';
 	import ViewerToolbar from './viewer-toolbar.svelte';
 
-	let { instanceIds, modality }: { instanceIds: string[]; modality: string | null } = $props();
+	let { instances, modality }: { instances: ViewerInstance[]; modality: string | null } = $props();
+	const totalBytes = $derived(instances.reduce((sum, i) => sum + i.size, 0));
 
 	type Pane = 'axial' | 'sagittal' | 'coronal' | '3d';
 	type Layout = 'grid' | Pane;
@@ -102,8 +105,8 @@
 
 		async function start() {
 			initCornerstone();
-			const imageIds = instanceIds.map(imageIdFor);
-			await prefetchInstances(imageIds, (n) => (loaded = n));
+			await prefetchInstances(instances, (bytes) => (loaded = bytes));
+			const imageIds = imageIdsFor(instances);
 			if (destroyed) return;
 
 			engine = new RenderingEngine(engineId);
@@ -370,8 +373,8 @@
 				<p role="alert">This series could not be loaded. Reload the page to try again.</p>
 			{:else}
 				<div class="w-full max-w-xs text-center text-sm" role="status">
-					<p>Loading images {loaded} / {instanceIds.length}</p>
-					<Progress class="mt-3" value={loaded} max={instanceIds.length} />
+					<p>Loading images {formatBytes(loaded)} / {formatBytes(totalBytes)}</p>
+					<Progress class="mt-3" value={loaded} max={Math.max(totalBytes, 1)} />
 				</div>
 			{/if}
 		</div>

@@ -7,22 +7,30 @@
 		addViewingTools,
 		applyToolBindings,
 		CT_WINDOW_PRESETS,
-		imageIdFor,
+		imageIdsFor,
 		initCornerstone,
+		prefetchInstances,
 		clearInstanceMetadata,
 		defaultVoiRange,
 		voiRange,
 		type PrimaryTool,
+		type ViewerInstance,
 		type WindowPreset
 	} from './cornerstone';
+	import { formatBytes } from '#lib/format.js';
 	import { DicomOverlayTool } from './dicom-overlay-tool';
 	import ViewerToolbar from './viewer-toolbar.svelte';
 
-	let { instanceIds, modality }: { instanceIds: string[]; modality: string | null } = $props();
+	let { instances, modality }: { instances: ViewerInstance[]; modality: string | null } = $props();
+	// The page re-creates this component per item, so the initial instances are sufficient.
+	const imageIds = untrack(() => imageIdsFor(instances));
+	// Multi-frame files are downloaded once up front; loading their frames separately would
+	// download the whole file for each frame.
+	const multiFrame = untrack(() => instances.filter((i) => i.frames > 1));
+	const multiFrameBytes = multiFrame.reduce((sum, i) => sum + i.size, 0);
 
-	// The page re-creates this component per item, so the initial instance count is sufficient.
 	const TOOLS: PrimaryTool[] = untrack(() =>
-		instanceIds.length > 1
+		imageIds.length > 1
 			? ['scroll', 'windowLevel', 'pan', 'zoom', 'length']
 			: ['windowLevel', 'pan', 'zoom', 'length']
 	);
@@ -35,6 +43,7 @@
 	let phase: 'loading' | 'ready' | 'error' = $state('loading');
 	let primary: PrimaryTool = $state('windowLevel');
 	let index = $state(0);
+	let loaded = $state(0);
 
 	let engine: RenderingEngine | undefined;
 	let group: ToolTypes.IToolGroup | undefined;
@@ -65,7 +74,9 @@
 			applyToolBindings(group, TOOLS, primary);
 
 			element.addEventListener(Enums.Events.STACK_NEW_IMAGE, onNewImage);
-			await viewport()!.setStack(instanceIds.map(imageIdFor), Math.floor(instanceIds.length / 2));
+			await prefetchInstances(multiFrame, (bytes) => (loaded = bytes));
+			if (destroyed) return;
+			await viewport()!.setStack(imageIds, Math.floor(imageIds.length / 2));
 			if (destroyed) return;
 			resizeObserver.observe(element);
 			applyDefaultWindow();
@@ -142,18 +153,21 @@
 			{#if phase === 'error'}
 				<p role="alert">This image could not be loaded. Reload the page to try again.</p>
 			{:else}
-				<p role="status">Loading image…</p>
+				<p role="status">
+					Loading image…{#if multiFrameBytes}
+						{formatBytes(loaded)} / {formatBytes(multiFrameBytes)}{/if}
+				</p>
 			{/if}
 		</div>
 	{/if}
 </div>
 
-{#if instanceIds.length > 1}
+{#if imageIds.length > 1}
 	<div class="flex shrink-0 items-center gap-4 border-t px-4 py-3">
 		<Slider
 			type="single"
 			min={0}
-			max={instanceIds.length - 1}
+			max={imageIds.length - 1}
 			step={1}
 			value={index}
 			onValueChange={goTo}
@@ -161,7 +175,7 @@
 			class="flex-1"
 		/>
 		<span class="w-20 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-			{index + 1} / {instanceIds.length}
+			{index + 1} / {imageIds.length}
 		</span>
 	</div>
 {/if}

@@ -17,6 +17,7 @@ import {
 	type Types as ToolTypes
 } from '@cornerstonejs/tools';
 import { DicomOverlayTool } from './dicom-overlay-tool';
+import { rangedDownload } from './ranged-download';
 import { TurntableRotateTool } from './turntable-rotate-tool';
 
 /**
@@ -56,24 +57,42 @@ export function imageIdFor(instanceId: string): string {
 	return `wadouri:${location.origin}/api/files/${instanceId}`;
 }
 
+/** An instance of a DICOM series, with its frame count and file size. */
+export type ViewerInstance = { id: string; frames: number; size: number };
+
+/** Image IDs of a series: one per single-frame instance, one per frame (`?frame=N`) otherwise. */
+export function imageIdsFor(instances: ViewerInstance[]): string[] {
+	return instances.flatMap(({ id, frames }) =>
+		frames > 1
+			? Array.from({ length: frames }, (_, index) => `${imageIdFor(id)}?frame=${index + 1}`)
+			: [imageIdFor(id)]
+	);
+}
+
 /**
  * Downloads and registers every instance (metadata and compressed frames) so volume geometry
- * is known before the volume is built; decoding then needs no further requests.
+ * is known before the volume is built; decoding then needs no further requests. Frame image IDs
+ * resolve to their registered instance. Reports the downloaded bytes.
  */
 export async function prefetchInstances(
-	imageIds: string[],
-	onProgress: (loaded: number) => void,
+	instances: ViewerInstance[],
+	onProgress: (bytes: number) => void,
 	concurrency = 6
 ): Promise<void> {
 	let next = 0;
-	let loaded = 0;
+	let bytes = 0;
 	async function worker() {
-		while (next < imageIds.length) {
-			const imageId = imageIds[next++];
-			const response = await fetch(imageId.slice('wadouri:'.length));
-			if (!response.ok) throw new Error(`Failed to load ${imageId}: ${response.status}`);
-			await prefetchPart10Instance(imageId, await response.arrayBuffer());
-			onProgress(++loaded);
+		while (next < instances.length) {
+			const imageId = imageIdFor(instances[next++].id);
+			let counted = 0;
+			const data = await rangedDownload(imageId.slice('wadouri:'.length), (loaded) => {
+				bytes += loaded - counted;
+				counted = loaded;
+				onProgress(bytes);
+			});
+			bytes += data.byteLength - counted;
+			onProgress(bytes);
+			await prefetchPart10Instance(imageId, data);
 		}
 	}
 	await Promise.all(Array.from({ length: concurrency }, worker));

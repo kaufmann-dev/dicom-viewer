@@ -1,7 +1,7 @@
 import dcmjs from 'dcmjs';
 import { isPdf } from '#lib/server/file-types.js';
 import type { SrDocument } from '#lib/sr.js';
-import type { InstanceGeometry } from './geometry';
+import { framesAreRegular, type InstanceGeometry } from './geometry';
 import { asString, extractSrDocument } from './sr';
 
 export type ParsedDicom = {
@@ -48,6 +48,56 @@ function integer(value: unknown): number | undefined {
 	return value !== undefined && value !== '' && Number.isFinite(n) ? n : undefined;
 }
 
+/** The first item of a naturalized sequence, which dcmjs may give as an array or an object. */
+function first(value: unknown): Record<string, unknown> | undefined {
+	const item = Array.isArray(value) ? value[0] : value;
+	return item && typeof item === 'object' ? (item as Record<string, unknown>) : undefined;
+}
+
+function sameVector(a: number[], b: number[]): boolean {
+	return a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+}
+
+/**
+ * Geometry of an image instance. Multi-frame instances (e.g. Enhanced CT) keep their slice
+ * positions and orientation in the per-frame and shared functional groups.
+ */
+function imageGeometry(dataset: Record<string, unknown>): InstanceGeometry {
+	const frames = integer(dataset.NumberOfFrames) ?? 1;
+	const geometry: InstanceGeometry = {
+		position: numbers(dataset.ImagePositionPatient),
+		orientation: numbers(dataset.ImageOrientationPatient),
+		rows: integer(dataset.Rows),
+		columns: integer(dataset.Columns),
+		frames,
+		instanceNumber: integer(dataset.InstanceNumber)
+	};
+	if (frames <= 1) return geometry;
+
+	const perFrame = Array.isArray(dataset.PerFrameFunctionalGroupsSequence)
+		? (dataset.PerFrameFunctionalGroupsSequence as unknown[]).map(first)
+		: [];
+	const shared = first(dataset.SharedFunctionalGroupsSequence);
+	const orientationOf = (group: Record<string, unknown> | undefined) =>
+		numbers(first(group?.PlaneOrientationSequence)?.ImageOrientationPatient);
+	const orientation = geometry.orientation ?? orientationOf(perFrame[0]) ?? orientationOf(shared);
+	const positions = perFrame.map((group) =>
+		numbers(first(group?.PlanePositionSequence)?.ImagePositionPatient)
+	);
+	geometry.orientation = orientation;
+	geometry.position ??= positions[0];
+	geometry.regularFrames =
+		orientation?.length === 6 &&
+		positions.length === frames &&
+		positions.every((p) => p?.length === 3) &&
+		perFrame.every((group) => {
+			const own = orientationOf(group);
+			return !own || sameVector(own, orientation);
+		}) &&
+		framesAreRegular(positions as number[][], orientation);
+	return geometry;
+}
+
 /** Joins the bytes of an OB value, which dcmjs gives as one or more buffers. */
 function bytesOf(value: unknown): Uint8Array | null {
 	const parts = (Array.isArray(value) ? value : [value]).filter(
@@ -75,7 +125,11 @@ export function parseDicom(bytes: Uint8Array): ParseResult {
 
 	let dataset: Record<string, unknown>;
 	try {
-		const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+		// Large uploads arrive in a buffer of their own, which needs no copy.
+		const buffer =
+			bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+				? bytes.buffer
+				: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 		const file = dcmjs.data.DicomMessage.readFile(buffer as ArrayBuffer, {
 			ignoreErrors: true,
 			untilTag: PIXEL_DATA_TAG,
@@ -121,14 +175,7 @@ export function parseDicom(bytes: Uint8Array): ParseResult {
 			seriesDescription: asString(dataset.SeriesDescription) ?? null,
 			seriesNumber: integer(dataset.SeriesNumber) ?? null,
 			modality: asString(dataset.Modality) ?? null,
-			geometry: {
-				position: numbers(dataset.ImagePositionPatient),
-				orientation: numbers(dataset.ImageOrientationPatient),
-				rows,
-				columns,
-				frames: integer(dataset.NumberOfFrames) ?? 1,
-				instanceNumber: integer(dataset.InstanceNumber)
-			},
+			geometry: imageGeometry(dataset),
 			sr: isSr ? extractSrDocument(dataset) : null,
 			pdf,
 			documentTitle: asString(dataset.DocumentTitle) ?? null

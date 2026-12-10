@@ -13,7 +13,12 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	}
 	const [row] = await db.select().from(item).where(eq(item.id, params.itemId));
 	const instances = await db
-		.select({ id: instance.id, srContent: instance.srContent })
+		.select({
+			id: instance.id,
+			size: instance.size,
+			geometry: instance.geometry,
+			srContent: instance.srContent
+		})
 		.from(instance)
 		.where(eq(instance.itemId, row.id))
 		.orderBy(asc(instance.sortKey));
@@ -31,7 +36,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			instanceCount: instances.length,
 			volume: row.volume
 		},
-		instanceIds: instances.map((i) => i.id),
+		instances: instances.map((i) => ({ id: i.id, frames: i.geometry?.frames ?? 1, size: i.size })),
 		reports: row.kind === 'sr' ? instances.flatMap((i) => (i.srContent ? [i.srContent] : [])) : []
 	};
 };

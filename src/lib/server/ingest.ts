@@ -7,7 +7,12 @@ import { layoutSeries } from '#lib/server/dicom/geometry.js';
 import { isDicomPart10, parseDicom } from '#lib/server/dicom/parse.js';
 import { detectPlainFile, fileLabel, pdfPath } from '#lib/server/file-types.js';
 import { isStl } from '#lib/server/stl.js';
-import { itemDir, removeStored, writeStoredFile } from '#lib/server/storage.js';
+import {
+	itemDir,
+	removeStaleUploadParts,
+	removeStored,
+	writeStoredFile
+} from '#lib/server/storage.js';
 
 export type IngestResult =
 	{ status: 'added' | 'duplicate'; kind: ItemKind } | { status: 'skipped'; reason: string };
@@ -169,8 +174,12 @@ export async function ingestFile(
 	return { status: stored ? 'added' : 'duplicate', kind: dicom.kind };
 }
 
-/** Recomputes instance order, instance counts and volume eligibility after an upload. */
+/**
+ * Recomputes instance order, instance counts and volume eligibility after an upload, and removes
+ * abandoned parts of chunked uploads.
+ */
 export async function finalizeProject(projectId: string): Promise<void> {
+	await removeStaleUploadParts(projectId);
 	const items = await db
 		.select({ id: item.id, kind: item.kind })
 		.from(item)

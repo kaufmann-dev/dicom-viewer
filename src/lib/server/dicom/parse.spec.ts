@@ -111,4 +111,38 @@ describe('parseDicom', () => {
 		);
 		expect(result.ok).toBe(false);
 	});
+
+	it('reads frame positions of an Enhanced CT from its functional groups', () => {
+		const orientation = {
+			PlaneOrientationSequence: [{ ImageOrientationPatient: [1, 0, 0, 0, 1, 0] }]
+		};
+		const enhancedCt = (z: number[]) => ({
+			...ctSlice(0, {
+				SOPClassUID: '1.2.840.10008.5.1.4.1.1.2.1',
+				NumberOfFrames: z.length,
+				SharedFunctionalGroupsSequence: [
+					{ PixelMeasuresSequence: [{ PixelSpacing: [0.24, 0.24], SliceThickness: 0.24 }] }
+				],
+				PerFrameFunctionalGroupsSequence: z.map((value) => ({
+					PlanePositionSequence: [{ ImagePositionPatient: [0, 0, value] }],
+					...orientation
+				}))
+			}),
+			ImagePositionPatient: undefined,
+			ImageOrientationPatient: undefined
+		});
+
+		const regular = parseDicom(writeDicom(enhancedCt([0, 0.24, 0.48, 0.72])));
+		expect(regular.ok && regular.dicom.geometry).toEqual({
+			position: [0, 0, 0],
+			orientation: [1, 0, 0, 0, 1, 0],
+			rows: 2,
+			columns: 2,
+			frames: 4,
+			instanceNumber: 1,
+			regularFrames: true
+		});
+		const gap = parseDicom(writeDicom(enhancedCt([0, 0.24, 3, 3.24])));
+		expect(gap.ok && gap.dicom.geometry.regularFrames).toBe(false);
+	});
 });

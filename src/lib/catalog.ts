@@ -16,10 +16,17 @@ export type CatalogItem = {
 	thumbnail: ThumbnailRef | null;
 };
 
-/** The instance a thumbnail is rendered from, and whether the server already stores it. */
-export type ThumbnailRef = { instanceId: string; stored: boolean };
+/**
+ * The instance a thumbnail is rendered from, its frame count (multi-frame files show their middle
+ * frame), and whether the server already stores it.
+ */
+export type ThumbnailRef = { instanceId: string; frames: number; stored: boolean };
 
-export type MissingThumbnail = { instanceId: string; kind: Exclude<ItemKind, 'sr'> };
+export type MissingThumbnail = {
+	instanceId: string;
+	frames: number;
+	kind: Exclude<ItemKind, 'sr'>;
+};
 
 export type CatalogStudy = {
 	key: string;

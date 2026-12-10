@@ -45,7 +45,7 @@
 				observer.disconnect();
 				try {
 					const { loadThumbnail, storeThumbnail } = await import('#lib/viewer/thumbnails.js');
-					const url = await loadThumbnail(thumbnail.instanceId, kind);
+					const url = await loadThumbnail(thumbnail.instanceId, kind, thumbnail.frames);
 					if (!cancelled) rendered = url;
 					// Failures are harmless: the next admin visit tries again.
 					if (store) storeThumbnail(thumbnail.instanceId, url).catch(() => {});

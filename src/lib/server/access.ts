@@ -168,9 +168,15 @@ export function groupCatalog(
 /** Middle instance (by slice order) of each item; STL, photo and PDF file items have one instance. */
 async function middleInstances(itemIds: string[]): Promise<Map<string, ThumbnailRef>> {
 	if (itemIds.length === 0) return new Map();
-	const rows = await db.execute<{ item_id: string; id: string; thumbnail: boolean }>(sql`
-		select item_id, id, thumbnail from (
+	const rows = await db.execute<{
+		item_id: string;
+		id: string;
+		frames: number | null;
+		thumbnail: boolean;
+	}>(sql`
+		select item_id, id, frames, thumbnail from (
 			select ${instance.itemId} as item_id, ${instance.id} as id, ${instance.thumbnail} as thumbnail,
+				(${instance.geometry}->>'frames')::int as frames,
 				row_number() over (partition by ${instance.itemId} order by ${instance.sortKey}) as position,
 				count(*) over (partition by ${instance.itemId}) as total
 			from ${instance}
@@ -178,7 +184,9 @@ async function middleInstances(itemIds: string[]): Promise<Map<string, Thumbnail
 		) ranked
 		where position = total / 2 + 1
 	`);
-	return new Map(rows.map((r) => [r.item_id, { instanceId: r.id, stored: r.thumbnail }]));
+	return new Map(
+		rows.map((r) => [r.item_id, { instanceId: r.id, frames: r.frames ?? 1, stored: r.thumbnail }])
+	);
 }
 
 /** Thumbnails the project's items other than reports still need; the admin's browser renders them. */
@@ -191,7 +199,7 @@ export async function missingThumbnails(projectId: string): Promise<MissingThumb
 	return items.flatMap(({ id, kind }) => {
 		const middle = middles.get(id);
 		return middle && !middle.stored && kind !== 'sr'
-			? [{ instanceId: middle.instanceId, kind }]
+			? [{ instanceId: middle.instanceId, frames: middle.frames, kind }]
 			: [];
 	});
 }

@@ -59,15 +59,15 @@
 
 {#key item.id}
 	{#if item.kind === 'stl'}
-		<StlViewer instanceId={data.instanceIds[0]} />
+		<StlViewer instanceId={data.instances[0].id} />
 	{:else if item.kind === 'sr'}
 		<SrReport reports={data.reports} />
 	{:else if item.kind === 'photo'}
-		<PhotoViewer instanceId={data.instanceIds[0]} />
+		<PhotoViewer instanceId={data.instances[0].id} />
 	{:else if item.kind === 'pdf'}
-		<PdfViewer instanceId={data.instanceIds[0]} />
+		<PdfViewer instanceId={data.instances[0].id} />
 	{:else if item.volume && webgl}
-		<DicomVolumeViewer instanceIds={data.instanceIds} modality={item.modality} />
+		<DicomVolumeViewer instances={data.instances} modality={item.modality} />
 	{:else}
 		{#if item.volume}
 			<p
@@ -78,6 +78,6 @@
 				hardware acceleration or restart the browser, then reload the page.
 			</p>
 		{/if}
-		<DicomStackViewer instanceIds={data.instanceIds} modality={item.modality} />
+		<DicomStackViewer instances={data.instances} modality={item.modality} />
 	{/if}
 {/key}
